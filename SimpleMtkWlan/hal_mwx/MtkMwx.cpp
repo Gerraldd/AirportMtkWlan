@@ -3262,8 +3262,21 @@ mwx_intr(void *arg)
 	static uint32_t intr_log_count;
 	static uint32_t intr_unhandled_log_count;
 	static uint32_t intr_entry_trace_count;
+	static uint32_t intr_precheck_trace_count;
 
 	mwx_intr_calls++;
+	if (intr_precheck_trace_count < 24) {
+		MWX_DEV_LOG(sc,
+			"intr precheck n=%u calls=%u suspended=%d "
+			"pending=0x%08x mask=0x%08x fw_loaded=%d\n",
+			intr_precheck_trace_count + 1,
+			mwx_intr_calls,
+			sc->sc_suspended,
+			sc->sc_intr_pending,
+			sc->sc_intr_mask,
+			sc->sc_fw_loaded);
+		intr_precheck_trace_count++;
+	}
 
 	/*
 	 * Asleep, or the card is not powered yet after wake: its registers
