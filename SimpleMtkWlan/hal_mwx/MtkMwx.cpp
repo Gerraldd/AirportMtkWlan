@@ -4998,9 +4998,10 @@ mwx_dma_tx_enqueue(struct mwx_softc *sc, struct mwx_queue *q, struct mbuf *m)
 {
 	struct mwx_queue_data *md;
 	struct mwx_desc *desc;
-	int i, nsegs, idx, rv;
+	int i, nsegs, idx, first_idx, rv;
 
 	idx = q->mq_prod;
+	first_idx = idx;
 	md = &q->mq_data[idx];
 	desc = &q->mq_desc[idx];
 
@@ -5065,6 +5066,26 @@ mwx_dma_tx_enqueue(struct mwx_softc *sc, struct mwx_queue *q, struct mbuf *m)
 	q->mq_prod = idx;
 
 	mwx_write(sc, q->mq_regbase + MT_DMA_CPU_IDX, q->mq_prod);
+
+	if (q == &sc->sc_txmcuq) {
+		static uint32_t txmcu_desc_log_count;
+		if (txmcu_desc_log_count < 16) {
+			struct mwx_desc *first = &q->mq_desc[first_idx];
+			MWX_DEV_LOG(sc,
+			    "MCU TX descriptor n=%u ring_dma=0x%08x count=%u "
+			    "slot=%u desc_dma=0x%08x buf0=0x%08x ctrl=0x%08x "
+			    "buf1=0x%08x info=0x%08x cpu=%u dma=%u\n",
+			    txmcu_desc_log_count + 1,
+			    (uint32_t)q->mq_seg.ds_addr, q->mq_count,
+			    first_idx,
+			    (uint32_t)(q->mq_seg.ds_addr + first_idx * sizeof(*first)),
+			    le32toh(first->buf0), le32toh(first->ctrl),
+			    le32toh(first->buf1), le32toh(first->info),
+			    mwx_read(sc, q->mq_regbase + MT_DMA_CPU_IDX),
+			    mwx_read(sc, q->mq_regbase + MT_DMA_DMA_IDX));
+			txmcu_desc_log_count++;
+		}
+	}
 
 	return 0;
 }
@@ -6005,6 +6026,20 @@ mwx_mcu_wait_resp_int(struct mwx_softc *sc, uint32_t cmd, int seq,
 	if (!sc->sc_mcu_wait[seq].mcu_done) {
 		sc->sc_mcu_timeouts++;
 		mwx_dump_dma_state(sc, "MCU response timeout");
+		if (sc->sc_txmcuq.mq_desc != NULL &&
+		    sc->sc_txmcuq.mq_count != 0) {
+			u_int slot = sc->sc_txmcuq.mq_cons % sc->sc_txmcuq.mq_count;
+			struct mwx_desc *d = &sc->sc_txmcuq.mq_desc[slot];
+			MWX_DEV_LOG(sc,
+			    "MCU timeout TX descriptor slot=%u ring_dma=0x%08x "
+			    "desc_dma=0x%08x buf0=0x%08x ctrl=0x%08x "
+			    "buf1=0x%08x info=0x%08x\n",
+			    slot, (uint32_t)sc->sc_txmcuq.mq_seg.ds_addr,
+			    (uint32_t)(sc->sc_txmcuq.mq_seg.ds_addr +
+			    slot * sizeof(*d)),
+			    le32toh(d->buf0), le32toh(d->ctrl),
+			    le32toh(d->buf1), le32toh(d->info));
+		}
 		MWX_DEV_LOG(sc,
 			"MCU timeout detail cmd=0x%08x seq=%d slot_cmd=0x%08x "
 			"done=%d rxmcu_cpu=0x%08x rxmcu_dma=0x%08x "
@@ -6150,6 +6185,29 @@ mwx_dma_enable(struct mwx_softc *sc)
 	    MT_MCU_CMD_WAKE_RX_PCIE | MT_MCU_CMD_STOP_DMA |
 	    MT_MCU_CMD_STOP_DMA_FW_RELOAD);
 	mwx_write(sc, MT_PCIE_MAC_INT_ENABLE, 0xff);
+
+	MWX_DEV_LOG(sc,
+	    "WFDMA init glo=0x%08x int_sta=0x%08x int_ena=0x%08x "
+	    "tx17_prefetch=0x%08x dummy=0x%08x\n",
+	    mwx_read(sc, MT_WFDMA0_GLO_CFG),
+	    mwx_read(sc, MT_WFDMA0_HOST_INT_STA),
+	    mwx_read(sc, MT_WFDMA0_HOST_INT_ENA),
+	    mwx_read(sc, MT_WFDMA0_TX_RING17_EXT_CTRL),
+	    mwx_read(sc, MT_WFDMA_DUMMY_CR));
+	MWX_DEV_LOG(sc,
+	    "WFDMA TX-MCU ring dma=0x%08x count=%u desc_base=0x%08x "
+	    "size=0x%08x cpu=%u dma_idx=%u | RX-MCU ring dma=0x%08x "
+	    "count=%u desc_base=0x%08x size=0x%08x cpu=%u dma_idx=%u\n",
+	    (uint32_t)sc->sc_txmcuq.mq_seg.ds_addr, sc->sc_txmcuq.mq_count,
+	    mwx_read(sc, sc->sc_txmcuq.mq_regbase + MT_DMA_DESC_BASE),
+	    mwx_read(sc, sc->sc_txmcuq.mq_regbase + MT_DMA_RING_SIZE),
+	    mwx_read(sc, sc->sc_txmcuq.mq_regbase + MT_DMA_CPU_IDX),
+	    mwx_read(sc, sc->sc_txmcuq.mq_regbase + MT_DMA_DMA_IDX),
+	    (uint32_t)sc->sc_rxmcuq.mq_seg.ds_addr, sc->sc_rxmcuq.mq_count,
+	    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_DESC_BASE),
+	    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_RING_SIZE),
+	    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_CPU_IDX),
+	    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_DMA_IDX));
 }
 
 /*
