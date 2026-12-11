@@ -3482,15 +3482,14 @@ mwx_preinit(struct mwx_softc *sc)
 		mwx_write(sc, MT_PCIE_MAC_INT_ENABLE, 0xff);
 		sc->sc_hard_reset = 0;
 	}
-
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < 5; i++) {
 		rv = mwx_init_hardware(sc);
 		if (rv != EAGAIN || sc->sc_detaching)
 			break;
 		MWX_DEV_LOG(sc,
-		    "preinit hardware init returned EAGAIN (attempt=%d), retrying\n",
-		    i + 1);
-		if (i + 1 < 3)
+			"preinit hardware init returned EAGAIN (attempt=%d/5), retrying\n",
+			i + 1);
+		if (i + 1 < 5)
 			delay(250 * 1000);
 	}
 	if (rv != 0) {
