@@ -5773,6 +5773,25 @@ enqueue:
 			IODelay(200);
 		}
 	}
+	if (cmd == MCU_CMD_PATCH_SEM_CONTROL) {
+		static uint32_t mcu_tx_ring_trace_count;
+
+		if (mcu_tx_ring_trace_count < 16) {
+			MWX_DEV_LOG(sc,
+				"MCU TX ring submit n=%u rv=%d "
+				"base=0x%08x cpu=0x%08x dma=0x%08x "
+				"sw_cons=%u sw_prod=%u\n",
+				mcu_tx_ring_trace_count + 1,
+				rv,
+				q->mq_regbase,
+				mwx_read(sc, q->mq_regbase + MT_DMA_CPU_IDX),
+				mwx_read(sc, q->mq_regbase + MT_DMA_DMA_IDX),
+				(unsigned)q->mq_cons,
+				(unsigned)q->mq_prod
+			);
+			mcu_tx_ring_trace_count++;
+		}
+	}
 	if (rv != 0) {
 		if (seqp != NULL)
 			memset(&sc->sc_mcu_wait[seq], 0,
@@ -5988,15 +6007,21 @@ mwx_mcu_wait_resp_int(struct mwx_softc *sc, uint32_t cmd, int seq,
 		sc->sc_mcu_timeouts++;
 		mwx_dump_dma_state(sc, "MCU response timeout");
 		MWX_DEV_LOG(sc,
-		    "MCU timeout detail cmd=0x%08x seq=%d slot_cmd=0x%08x "
-		    "done=%d rxmcu_cpu=0x%08x rxmcu_dma=0x%08x "
-		    "rxmcu_cons=%u rxmcu_prod=%u\n",
-		    cmd, seq, sc->sc_mcu_wait[seq].mcu_cmd,
-		    sc->sc_mcu_wait[seq].mcu_done,
-		    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_CPU_IDX),
-		    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_DMA_IDX),
-		    (unsigned)sc->sc_rxmcuq.mq_cons,
-		    (unsigned)sc->sc_rxmcuq.mq_prod);
+			"MCU timeout detail cmd=0x%08x seq=%d slot_cmd=0x%08x "
+			"done=%d rxmcu_cpu=0x%08x rxmcu_dma=0x%08x "
+			"rxmcu_cons=%u rxmcu_prod=%u "
+			"txmcu_cpu=0x%08x txmcu_dma=0x%08x "
+			"txmcu_cons=%u txmcu_prod=%u\n",
+			cmd, seq, sc->sc_mcu_wait[seq].mcu_cmd,
+			sc->sc_mcu_wait[seq].mcu_done,
+			mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_CPU_IDX),
+			mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_DMA_IDX),
+			(unsigned)sc->sc_rxmcuq.mq_cons,
+			(unsigned)sc->sc_rxmcuq.mq_prod,
+			mwx_read(sc, sc->sc_txmcuq.mq_regbase + MT_DMA_CPU_IDX),
+			mwx_read(sc, sc->sc_txmcuq.mq_regbase + MT_DMA_DMA_IDX),
+			(unsigned)sc->sc_txmcuq.mq_cons,
+			(unsigned)sc->sc_txmcuq.mq_prod);
 		printf("%s: command %x timeout (seq=%d)\n", DEVNAME(sc), cmd, seq);
 		if (resetOnTimeout)
 			mwx_reset(sc);
