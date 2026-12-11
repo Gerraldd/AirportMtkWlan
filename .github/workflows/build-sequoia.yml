@@ -1,0 +1,63 @@
+name: Build AirportMtkWlan Sequoia Diagnostics
+
+on:
+  push:
+    branches:
+      - anv15-mt7921-diagnostics
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source and submodules
+        uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --find clang++
+          test -f MacKernelSDK/Library/x86_64/libkmod.a
+
+      - name: Build AirportMtkWlan for Sequoia
+        shell: bash
+        env:
+          AIRPORT_OS: sequoia
+          WIFI_ONLY: "1"
+        run: |
+          set -euo pipefail
+
+          bash ./build-macos.sh Release AirportMtkWlan
+
+          KEXT="build/Release/sequoia/AirportMtkWlan.kext"
+
+          test -f "$KEXT/Contents/MacOS/AirportMtkWlan"
+          plutil -lint "$KEXT/Contents/Info.plist"
+          file "$KEXT/Contents/MacOS/AirportMtkWlan"
+
+          mkdir -p dist
+
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$KEXT" \
+            dist/AirportMtkWlan-Sequoia-Diagnostics.zip
+
+          shasum -a 256 dist/AirportMtkWlan-Sequoia-Diagnostics.zip
+
+      - name: Upload compiled kext
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: AirportMtkWlan-Sequoia-Diagnostics-${{ github.run_number }}
+          path: dist/AirportMtkWlan-Sequoia-Diagnostics.zip
+          if-no-files-found: error
+          retention-days: 7

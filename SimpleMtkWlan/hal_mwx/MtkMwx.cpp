@@ -3254,13 +3254,14 @@ mwx_intr(void *arg)
 #endif
 
 	struct mwx_softc *sc = (struct mwx_softc *)arg;
-	uint32_t intr, intr_sw, forced;
+	uint32_t intr, intr_sw, forced, int_ena_before;
 	uint32_t mask = sc->sc_intr_mask;
 	/* Drain budget: up to 4 passes per interrupt (draining up to 2048 packets). */
 	const int max_passes = 4;
 	uint32_t work_remaining = 0;
 	static uint32_t intr_log_count;
 	static uint32_t intr_unhandled_log_count;
+	static uint32_t intr_entry_trace_count;
 
 	mwx_intr_calls++;
 
@@ -3272,10 +3273,18 @@ mwx_intr(void *arg)
 	if (sc->sc_suspended)
 		return 0;
 
+	int_ena_before = mwx_read(sc, MT_WFDMA0_HOST_INT_ENA);
 	mwx_write(sc, MT_WFDMA0_HOST_INT_ENA, 0);
 	forced = sc->sc_intr_pending;
 	sc->sc_intr_pending = 0;
 	intr = mwx_read(sc, MT_WFDMA0_HOST_INT_STA);
+	if (intr_entry_trace_count < 32) {
+		MWX_DEV_LOG(sc,
+		    "intr entry n=%u sta=0x%08x ena_before=0x%08x mask=0x%08x forced=0x%08x fw_loaded=%d\n",
+		    intr_entry_trace_count + 1, intr, int_ena_before,
+		    mask, forced, sc->sc_fw_loaded);
+		intr_entry_trace_count++;
+	}
 	if (intr == 0xffffffff) {
 		mwx_write(sc, MT_WFDMA0_HOST_INT_ENA, mask);
 		return 0;
@@ -5208,6 +5217,7 @@ mwx_dma_rx_process(struct mwx_softc *sc, struct mbuf_list *ml)
 	uint32_t event_count = 0, notify_count = 0, normal_mcu_count = 0;
 	uint32_t normal_count = 0, unknown_count = 0;
 	uint32_t first_unknown_type = 0, first_unknown_flag = 0, first_unknown_rxd = 0;
+	static uint32_t rx_type_trace_count;
 
 #if defined(MTK_NATIVE_AWDL) && defined(AIRPORT_WCL) && __IO80211_TARGET == __MAC_26_0
 	sc->sc_awdl_in_rx_batch = true;
@@ -5222,6 +5232,12 @@ mwx_dma_rx_process(struct mwx_softc *sc, struct mbuf_list *ml)
 
 		if (type == PKT_TYPE_RX_EVENT && flag == 0x1)
 			type = PKT_TYPE_NORMAL_MCU;
+		if (rx_type_trace_count < 64) {
+			MWX_DEV_LOG(sc,
+			    "rx type trace n=%u type=%u flag=0x%x rxd0=0x%08x\n",
+			    rx_type_trace_count + 1, type, flag, rxd);
+			rx_type_trace_count++;
+		}
 
 		switch (type) {
 		case PKT_TYPE_RX_EVENT:
@@ -5825,7 +5841,23 @@ mwx_mcu_rx_event(struct mwx_softc *sc, struct mbuf *m)
 	rxd_ext_eid = rxd->ext_eid;
 	rxd_seq = rxd->seq;
 	m_adj(m, sizeof(*rxd));
-
+	{
+		static uint32_t mcu_rx_trace_count;
+		if (mcu_rx_trace_count < 32) {
+			uint32_t slot_cmd = 0;
+			int slot_done = -1;
+			if (rxd_seq < nitems(sc->sc_mcu_wait)) {
+				slot_cmd = sc->sc_mcu_wait[rxd_seq].mcu_cmd;
+				slot_done = sc->sc_mcu_wait[rxd_seq].mcu_done;
+			}
+			MWX_DEV_LOG(sc,
+			    "MCU RX trace eid=0x%02x ext=0x%02x "
+			    "seq=%u len=%d slot_cmd=0x%08x slot_done=%d\n",
+			    (unsigned)rxd_eid, (unsigned)rxd_ext_eid,
+			    (unsigned)rxd_seq, len, slot_cmd, slot_done);
+			mcu_rx_trace_count++;
+		}
+	}
 	switch (rxd_eid) {
 	case MCU_EVENT_SCHED_SCAN_DONE:
 	case MCU_EVENT_SCAN_DONE:
@@ -5941,6 +5973,17 @@ mwx_mcu_wait_resp_int(struct mwx_softc *sc, uint32_t cmd, int seq,
 	}
 	if (!sc->sc_mcu_wait[seq].mcu_done) {
 		sc->sc_mcu_timeouts++;
+		mwx_dump_dma_state(sc, "MCU response timeout");
+		MWX_DEV_LOG(sc,
+		    "MCU timeout detail cmd=0x%08x seq=%d slot_cmd=0x%08x "
+		    "done=%d rxmcu_cpu=0x%08x rxmcu_dma=0x%08x "
+		    "rxmcu_cons=%u rxmcu_prod=%u\n",
+		    cmd, seq, sc->sc_mcu_wait[seq].mcu_cmd,
+		    sc->sc_mcu_wait[seq].mcu_done,
+		    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_CPU_IDX),
+		    mwx_read(sc, sc->sc_rxmcuq.mq_regbase + MT_DMA_DMA_IDX),
+		    (unsigned)sc->sc_rxmcuq.mq_cons,
+		    (unsigned)sc->sc_rxmcuq.mq_prod);
 		printf("%s: command %x timeout (seq=%d)\n", DEVNAME(sc), cmd, seq);
 		if (resetOnTimeout)
 			mwx_reset(sc);
