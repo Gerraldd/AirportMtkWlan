@@ -3482,14 +3482,14 @@ mwx_preinit(struct mwx_softc *sc)
 		mwx_write(sc, MT_PCIE_MAC_INT_ENABLE, 0xff);
 		sc->sc_hard_reset = 0;
 	}
-	for (i = 0; i < 5; i++) {
+	for (i = 0; i < 3; i++) {
 		rv = mwx_init_hardware(sc);
 		if (rv != EAGAIN || sc->sc_detaching)
 			break;
 		MWX_DEV_LOG(sc,
-			"preinit hardware init returned EAGAIN (attempt=%d/5), retrying\n",
-			i + 1);
-		if (i + 1 < 5)
+		    "preinit hardware init returned EAGAIN (attempt=%d/3), retrying\n",
+		    i + 1);
+		if (i + 1 < 3)
 			delay(250 * 1000);
 	}
 	if (rv != 0) {
@@ -9912,6 +9912,23 @@ bool
 MtkMwx::attach(IOPCIDevice *device)
 {
 	MWX_LOG("HAL attach begin device=%p\n", (void *)device);
+	{
+		/* WFDMA requires PCI bus mastering for host-memory DMA. */
+		UInt16 pci_cmd_before = device->configRead16(0x04);
+		device->setMemoryEnable(true);
+		device->setBusMasterEnable(true);
+		UInt16 pci_cmd_after = device->configRead16(0x04);
+		MWX_LOG("PCI command enable before=0x%04x after=0x%04x "
+		    "mem=%u busmaster=%u\n",
+		    pci_cmd_before, pci_cmd_after,
+		    (pci_cmd_after & 0x0002U) != 0,
+		    (pci_cmd_after & 0x0004U) != 0);
+		if ((pci_cmd_after & 0x0006U) != 0x0006U) {
+			MWX_LOG("PCI memory/bus-master enable verification failed "
+			    "command=0x%04x\n", pci_cmd_after);
+			return false;
+		}
+	}
 	IOMapper::checkForSystemMapper();
 	device->setProperty("MtkDMAMapper", IOMapper::gSystem ? "system" : "none");
 	device->setProperty("MtkDMARevision", "ring-map-1");
